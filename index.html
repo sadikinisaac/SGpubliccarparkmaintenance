@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Singapore Car Park Maintenance - Simplified</title>
+    
+    <!-- Leaflet from multiple CDN sources for redundancy -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <!-- Fallback if first CDN fails -->
+    <script>
+        window.onerror = function(msg, url, line) {
+            if (msg.includes('L is not defined') || msg.includes('Leaflet')) {
+                document.getElementById('loading-overlay').innerHTML = `
+                    <div style="text-align:center; color:#e74c3c; padding:20px;">
+                        <h3>📡 Using Alternative Map Source</h3>
+                        <p>Primary map service unavailable. Using fallback view...</p>
+                        <div class="spinner"></div>
+                    </div>
+                `;
+                // Try alternate CDN
+                var script = document.createElement('script');
+                script.src = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js";
+                document.head.appendChild(script);
+                
+                var link = document.createElement('link');
+                link.rel = "stylesheet";
+                link.href = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css";
+                document.head.appendChild(link);
+            }
+        };
+    </script>
+    
+    <!-- Simple styling -->
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: Arial, sans-serif; }
+        body, html { height: 100%; width: 100%; }
+        
+        #map-container {
+            height: 100vh;
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+        }
+        
+        #header {
+            background: #1e3c72;
+            color: white;
+            padding: 15px;
+            text-align: center;
+        }
+        
+        #main-content {
+            display: flex;
+            flex: 1;
+            min-height: 0;
+        }
+        
+        #map {
+            flex: 1;
+            height: 100%;
+            background: #d4e6f1; /* Light blue while loading */
+        }
+        
+        #sidebar {
+            width: 350px;
+            background: white;
+            border-left: 1px solid #ccc;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+        
+        #stats {
+            padding: 15px;
+            background: #f5f5f5;
+            border-bottom: 1px solid #ddd;
+        }
+        
+        .stat-box {
+            display: inline-block;
+            width: 23%;
+            margin: 0 1%;
+            text-align: center;
+            background: white;
+            padding: 10px;
+            border-radius: 5px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+        }
+        
+        .stat-value {
+            font-size: 1.5rem;
+            font-weight: bold;
+            color: #1e3c72;
+        }
+        
+        .stat-label {
+            font-size: 0.7rem;
+            color: #666;
+        }
+        
+        #carparks-list {
+            flex: 1;
+            overflow-y: auto;
+            padding: 15px;
+        }
+        
+        .carpark-card {
+            background: #f8f9fa;
+            border-radius: 8px;
+            padding: 12px;
+            margin-bottom: 10px;
+            cursor: pointer;
+            border-left: 4px solid #3498db;
+            transition: all 0.2s;
+        }
+        
+        .carpark-card:hover {
+            transform: translateX(-2px);
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+        
+        .carpark-card.critical { border-left-color: #e74c3c; }
+        .carpark-card.warning { border-left-color: #f39c12; }
+        .carpark-card.good { border-left-color: #27ae60; }
+        
+        .badge {
+            display: inline-block;
+            padding: 3px 8px;
+            border-radius: 12px;
+            font-size: 0.7rem;
+            font-weight: bold;
+            color: white;
+        }
+        
+        .badge-critical { background: #e74c3c; }
+        .badge-warning { background: #f39c12; }
+        .badge-good { background: #27ae60; }
+        
+        .filter-bar {
+            display: flex;
+            gap: 5px;
+            margin: 15px 0;
+        }
+        
+        .filter-btn {
+            flex: 1;
+            padding: 8px;
+            border: 1px solid #ddd;
+            background: white;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+        
+        .filter-btn.active {
+            background: #1e3c72;
+            color: white;
+        }
+        
+        #loading-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: white;
+            z-index: 2000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+        }
+        
+        .spinner {
+            width: 50px;
+            height: 50px;
+            border: 5px solid #f3f3f3;
+            border-top: 5px solid #1e3c72;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin: 20px;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        .static-map {
+            background: #d4e6f1;
+            position: relative;
+        }
+        
+        .static-marker {
+            position: absolute;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            border: 2px solid white;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.3);
+        }
+    </style>
+</head>
+<body>
+    <div id="loading-overlay">
+        <div class="spinner"></div>
+        <div>Loading Singapore Map...</div>
+        <div style="font-size:0.8rem; color:#666; margin-top:10px;">Using OpenStreetMap tiles</div>
+    </div>
+
+    <div id="map-container">
+        <div id="header">
+            <h2>Singapore Car Park Maintenance Predictor</h2>
+            <div style="font-size:0.9rem; opacity:0.9;">Based on LTA 2025 Standards</div>
+        </div>
+        
+        <div id="main-content">
+            <div id="map"></div>
+            
+            <div id="sidebar">
+                <div id="stats">
+                    <div style="display:flex; justify-content:space-between; margin-bottom:10px;">
+                        <span class="stat-box">
+                            <div class="stat-value" id="totalCount">0</div>
+                            <div class="stat-label">Total</div>
+                        </span>
+                        <span class="stat-box">
+                            <div class="stat-value" id="criticalCount">0</div>
+                            <div class="stat-label">Critical</div>
+                        </span>
+                        <span class="stat-box">
+                            <div class="stat-value" id="warningCount">0</div>
+                            <div class="stat-label">Due</div>
+                        </span>
+                        <span class="stat-box">
+                            <div class="stat-value" id="goodCount">0</div>
+                            <div class="stat-label">Good</div>
+                        </span>
+                    </div>
+                    
+                    <div class="filter-bar">
+                        <button class="filter-btn active" onclick="filterCarparks('all')">All</button>
+                        <button class="filter-btn" onclick="filterCarparks('critical')">Critical</button>
+                        <button class="filter-btn" onclick="filterCarparks('warning')">Due Soon</button>
+                        <button class="filter-btn" onclick="filterCarparks('good')">Good</button>
+                    </div>
+                </div>
+                
+                <div id="carparks-list"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Car park data (same as before)
+        const carparkData = [
+            { id: "CP001", name: "Ang Mo Kio Central", address: "Blk 711 Ang Mo Kio Ave 8", lat: 1.3695, lng: 103.8495, roadType: "Major", lastResurface: "2020-06-15", trafficVolume: "high", heavyVehicles: "medium", drainage: "good", dailyTraffic: 8500 },
+            { id: "CP002", name: "Bedok Town Centre", address: "Bedok North Street 1", lat: 1.3240, lng: 103.9275, roadType: "Major", lastResurface: "2018-11-20", trafficVolume: "high", heavyVehicles: "low", drainage: "fair", dailyTraffic: 7200 },
+            { id: "CP003", name: "Changi Airport T3", address: "65 Airport Blvd", lat: 1.3561, lng: 103.9875, roadType: "Expressway", lastResurface: "2022-03-10", trafficVolume: "very high", heavyVehicles: "high", drainage: "excellent", dailyTraffic: 15000 },
+            { id: "CP004", name: "Jurong East MRT", address: "10 Jurong East St 12", lat: 1.3333, lng: 103.7425, roadType: "Major", lastResurface: "2019-08-25", trafficVolume: "very high", heavyVehicles: "high", drainage: "poor", dailyTraffic: 12000 },
+            { id: "CP005", name: "Orchard Road", address: "Orchard Turn", lat: 1.3039, lng: 103.8317, roadType: "Major", lastResurface: "2021-05-12", trafficVolume: "very high", heavyVehicles: "medium", drainage: "good", dailyTraffic: 18000 },
+            { id: "CP006", name: "Punggol Settlement", address: "Punggol Road", lat: 1.4105, lng: 103.9075, roadType: "Minor", lastResurface: "2017-12-05", trafficVolume: "medium", heavyVehicles: "low", drainage: "fair", dailyTraffic: 2500 },
+            { id: "CP007", name: "Sentosa Beach", address: "50 Beach View", lat: 1.2545, lng: 103.8205, roadType: "Minor", lastResurface: "2022-09-30", trafficVolume: "medium", heavyVehicles: "low", drainage: "excellent", dailyTraffic: 1800 },
+            { id: "CP008", name: "Tuas Industrial", address: "Tuas Ave 10", lat: 1.3215, lng: 103.6365, roadType: "Major", lastResurface: "2018-04-18", trafficVolume: "very high", heavyVehicles: "very high", drainage: "poor", dailyTraffic: 9500 },
+            { id: "CP009", name: "Woodlands Checkpoint", address: "21 Woodlands Crossing", lat: 1.4435, lng: 103.7695, roadType: "Expressway", lastResurface: "2020-11-12", trafficVolume: "very high", heavyVehicles: "very high", drainage: "good", dailyTraffic: 22000 },
+            { id: "CP010", name: "Yishun Central", address: "Yishun Ave 3", lat: 1.4285, lng: 103.8355, roadType: "Major", lastResurface: "2019-10-08", trafficVolume: "high", heavyVehicles: "medium", drainage: "fair", dailyTraffic: 6800 }
+        ];
+
+        // LTA standards
+        const standards = {
+            "Expressway": 8, "Major": 12, "Minor": 20
+        };
+
+        let map;
+        let markers = [];
+        let currentFilter = 'all';
+
+        function calculateStatus(cp) {
+            const last = new Date(cp.lastResurface);
+            const now = new Date();
+            const years = (now - last) / (1000 * 60 * 60 * 24 * 365);
+            const interval = standards[cp.roadType] || 12;
+            
+            // Adjust for factors
+            let factor = 1.0;
+            if (cp.trafficVolume === "very high") factor *= 0.7;
+            if (cp.trafficVolume === "high") factor *= 0.8;
+            if (cp.heavyVehicles === "very high") factor *= 0.6;
+            if (cp.drainage === "poor") factor *= 0.8;
+            
+            const remaining = (interval * factor) - years;
+            
+            if (remaining <= 0) return { status: "critical", color: "#e74c3c", text: "CRITICAL", remaining: 0 };
+            if (remaining <= 2) return { status: "warning", color: "#f39c12", text: "DUE SOON", remaining: remaining.toFixed(1) };
+            return { status: "good", color: "#27ae60", text: "GOOD", remaining: remaining.toFixed(1) };
+        }
+
+        function updateStats() {
+            const stats = { total: carparkData.length, critical: 0, warning: 0, good: 0 };
+            carparkData.forEach(cp => {
+                const status = calculateStatus(cp).status;
+                stats[status]++;
+            });
+            
+            document.getElementById('totalCount').textContent = stats.total;
+            document.getElementById('criticalCount').textContent = stats.critical;
+            document.getElementById('warningCount').textContent = stats.warning;
+            document.getElementById('goodCount').textContent = stats.good;
+        }
+
+        function renderList() {
+            const container = document.getElementById('carparks-list');
+            container.innerHTML = '';
+            
+            const filtered = currentFilter === 'all' ? carparkData : 
+                carparkData.filter(cp => calculateStatus(cp).status === currentFilter);
+            
+            filtered.forEach(cp => {
+                const status = calculateStatus(cp);
+                const card = document.createElement('div');
+                card.className = `carpark-card ${status.status}`;
+                card.onclick = () => selectCarpark(cp);
+                card.innerHTML = `
+                    <div style="display:flex; justify-content:space-between;">
+                        <strong>${cp.name}</strong>
+                        <span class="badge badge-${status.status}">${status.text}</span>
+                    </div>
+                    <div style="font-size:0.8rem; color:#666; margin:5px 0;">${cp.address}</div>
+                    <div style="font-size:0.8rem;">
+                        <span>Last: ${cp.lastResurface}</span>
+                        <span style="margin-left:10px;">⏱️ ${status.remaining} years left</span>
+                    </div>
+                `;
+                container.appendChild(card);
+            });
+        }
+
+        function selectCarpark(cp) {
+            if (map) {
+                map.setView([cp.lat, cp.lng], 15);
+                
+                // Find and open popup
+                markers.forEach(m => {
+                    if (m.cpId === cp.id) {
+                        m.openPopup();
+                    }
+                });
+            }
+        }
+
+        function filterCarparks(filter) {
+            currentFilter = filter;
+            document.querySelectorAll('.filter-btn').forEach(btn => btn.classList.remove('active'));
+            event.target.classList.add('active');
+            
+            renderList();
+            
+            if (map) {
+                // Update marker visibility
+                markers.forEach(m => {
+                    const status = calculateStatus(m.cpData).status;
+                    if (filter === 'all' || status === filter) {
+                        if (!map.hasLayer(m)) map.addLayer(m);
+                    } else {
+                        map.removeLayer(m);
+                    }
+                });
+            }
+        }
+
+        function initMap() {
+            try {
+                // Check if Leaflet loaded
+                if (typeof L === 'undefined') {
+                    throw new Error("Leaflet not loaded");
+                }
+                
+                // Create map
+                map = L.map('map').setView([1.3521, 103.8198], 11);
+                
+                // Use multiple tile providers for redundancy
+                const tileLayers = [
+                    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                        attribution: '© OpenStreetMap'
+                    }),
+                    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+                        attribution: '© CartoDB'
+                    })
+                ];
+                
+                // Try first, fallback to second
+                tileLayers[0].addTo(map);
+                tileLayers[0].on('tileerror', function() {
+                    console.log('OpenStreetMap failed, using CartoDB');
+                    map.removeLayer(tileLayers[0]);
+                    tileLayers[1].addTo(map);
+                });
+                
+                // Add markers
+                carparkData.forEach(cp => {
+                    const status = calculateStatus(cp);
+                    const marker = L.circleMarker([cp.lat, cp.lng], {
+                        radius: 8,
+                        fillColor: status.color,
+                        color: '#fff',
+                        weight: 2,
+                        fillOpacity: 0.9
+                    }).addTo(map);
+                    
+                    marker.cpId = cp.id;
+                    marker.cpData = cp;
+                    
+                    marker.bindPopup(`
+                        <b>${cp.name}</b><br>
+                        ${cp.address}<br>
+                        <span style="color:${status.color}; font-weight:bold;">${status.text}</span><br>
+                        Last resurface: ${cp.lastResurface}<br>
+                        Years remaining: ${status.remaining}<br>
+                        Daily traffic: ${cp.dailyTraffic.toLocaleString()}
+                    `);
+                    
+                    markers.push(marker);
+                });
+                
+                // Hide loading overlay
+                document.getElementById('loading-overlay').style.display = 'none';
+                
+            } catch (e) {
+                console.error("Map error:", e);
+                // Show static fallback
+                document.getElementById('loading-overlay').innerHTML = `
+                    <div style="text-align:center; padding:20px;">
+                        <h3 style="color:#e74c3c;">⚠️ Map Service Unavailable</h3>
+                        <p>Using location list instead. Click any car park below to see details.</p>
+                        <div style="margin:20px 0;">
+                            <span class="badge badge-critical">Critical</span>
+                            <span class="badge badge-warning">Due Soon</span>
+                            <span class="badge badge-good">Good</span>
+                        </div>
+                        <button onclick="location.reload()" style="padding:10px 20px; background:#1e3c72; color:white; border:none; border-radius:5px; cursor:pointer;">
+                            Retry Loading Map
+                        </button>
+                    </div>
+                `;
+                document.getElementById('loading-overlay').style.background = '#f8f9fa';
+            }
+            
+            updateStats();
+            renderList();
+        }
+
+        // Start when page loads
+        window.onload = function() {
+            // Give CDN a moment to load
+            setTimeout(initMap, 500);
+        };
+    </script>
+</body>
+</html>
